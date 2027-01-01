@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Apply API 31 patch
+        run: git apply idromac-api31.patch
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 21}
       - name: Tools

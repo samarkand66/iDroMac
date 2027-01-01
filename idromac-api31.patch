@@ -1,0 +1,111 @@
+--- a/android/build-apk.sh
++++ b/android/build-apk.sh
+@@ -47,13 +47,13 @@
+ "$bt/aapt2" compile --dir "$here/res" -o "$out/res.zip"
+ # The Java package (and the engine's JNI names) stay dev.hayate.android; the installed app has its own id.
+ "$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$manifest" --java "$out/gen" \
+-  --rename-manifest-package "$app_id" --min-sdk-version 33 --target-sdk-version 34 \
++  --rename-manifest-package "$app_id" --min-sdk-version 31 --target-sdk-version 34 \
+   --version-code "$code" --version-name "$name" "$out/res.zip"
+ 
+ find "$here/src" "$out/gen" -name '*.java' > "$out/sources.txt"
+ javac -encoding UTF-8 --release 11 -Xlint:-options -classpath "$jar" -d "$out/classes" @"$out/sources.txt"
+ find "$out/classes" -name '*.class' > "$out/classes.txt"
+-"$bt/d8" --release --min-api 33 --lib "$jar" --output "$out/dex" @"$out/classes.txt"
++"$bt/d8" --release --min-api 31 --lib "$jar" --output "$out/dex" @"$out/classes.txt"
+ 
+ cp "$out/dex/classes.dex" "$out/apk/"
+ (cd "$out/apk" && zip -q -0 "$out/unsigned.apk" classes.dex && zip -q -r "$out/unsigned.apk" lib)
+@@ -65,7 +65,7 @@
+   keytool -genkeypair -keystore "$keys/imacpad6.keystore" -storepass:file "$keys/keystore.pass" -alias imacpad6 \
+     -keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -validity 9000 -dname 'CN=iMacPad6'
+ fi
+-"$bt/apksigner" sign --ks "$keys/imacpad6.keystore" --ks-pass "file:$keys/keystore.pass" --min-sdk-version 33 \
++"$bt/apksigner" sign --ks "$keys/imacpad6.keystore" --ks-pass "file:$keys/keystore.pass" --min-sdk-version 31 \
+   --out "$out/iDroMac.apk" "$out/aligned.apk"
+-"$bt/apksigner" verify --min-sdk-version 33 "$out/iDroMac.apk"
++"$bt/apksigner" verify --min-sdk-version 31 "$out/iDroMac.apk"
+ ls -l "$out/iDroMac.apk"
+--- a/android/src/dev/hayate/android/Lang.java
++++ b/android/src/dev/hayate/android/Lang.java
+@@ -2,12 +2,14 @@
+ 
+ import android.app.LocaleManager;
+ import android.content.Context;
++import android.os.Build;
+ import android.os.LocaleList;
+ import java.util.Locale;
+ 
+ /**
+  * The app's language: English until another is chosen in Settings, whatever Android's own is. Android keeps the choice
+- * (its per-app language, since 13) and builds the screens again when it changes.
++ * (its per-app language, since 13) and builds the screens again when it changes. On Android 12 (API 31, HarmonyOS 4.2),
++ * LocaleManager is unavailable so calls are guarded and the app falls back to default resources / device locale.
+  */
+ final class Lang {
+     /** Each has its res/values folder, its line in res/xml/languages.xml, and its own name here. */
+@@ -18,6 +20,7 @@
+ 
+     /** When the app starts: English, if nothing was chosen. */
+     static void start(Context c) {
++        if (Build.VERSION.SDK_INT < 33) return;
+         try {
+             LocaleManager m = c.getSystemService(LocaleManager.class);
+             if (m != null && m.getApplicationLocales().isEmpty()) m.setApplicationLocales(LocaleList.forLanguageTags(TAGS[0]));
+@@ -27,11 +30,14 @@
+     }
+ 
+     static void choose(Context c, int i) {
+-        c.getSystemService(LocaleManager.class).setApplicationLocales(LocaleList.forLanguageTags(TAGS[i]));
++        if (Build.VERSION.SDK_INT < 33) return;
++        LocaleManager m = c.getSystemService(LocaleManager.class);
++        if (m != null) m.setApplicationLocales(LocaleList.forLanguageTags(TAGS[i]));
+     }
+ 
+     /** Which of TAGS is used now. */
+     static int now(Context c) {
++        if (Build.VERSION.SDK_INT < 33) return 0;
+         LocaleManager m = c.getSystemService(LocaleManager.class);
+         LocaleList l = m != null ? m.getApplicationLocales() : LocaleList.getEmptyLocaleList();
+         return l.isEmpty() ? 0 : index(l.get(0));
+@@ -48,8 +54,11 @@
+ 
+     /** The device's own language and region, for the Mac's setup: not the app's. */
+     static Locale ofDevice(Context c) {
+-        LocaleManager m = c.getSystemService(LocaleManager.class);
+-        LocaleList l = m != null ? m.getSystemLocales() : LocaleList.getEmptyLocaleList();
+-        return l.isEmpty() ? c.getResources().getConfiguration().getLocales().get(0) : l.get(0);
++        if (Build.VERSION.SDK_INT >= 33) {
++            LocaleManager m = c.getSystemService(LocaleManager.class);
++            LocaleList l = m != null ? m.getSystemLocales() : LocaleList.getEmptyLocaleList();
++            if (!l.isEmpty()) return l.get(0);
++        }
++        return c.getResources().getConfiguration().getLocales().get(0);
+     }
+ }
+--- a/android/src/dev/hayate/android/NewMacActivity.java
++++ b/android/src/dev/hayate/android/NewMacActivity.java
+@@ -403,7 +403,7 @@
+         MacService.startInstall(this, j.name);
+         progress();
+         // Without it Android shows nothing of an install in the background, and nothing at its end.
+-        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
++        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+             requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+     }
+ 
+--- a/android/AndroidManifest.xml
++++ b/android/AndroidManifest.xml
+@@ -24,12 +24,10 @@
+         android:icon="@mipmap/ic_launcher"
+         android:roundIcon="@mipmap/ic_launcher"
+         android:allowBackup="false"
+-        android:localeConfig="@xml/languages"
+         android:debuggable="true"
+         android:extractNativeLibs="true"
+         android:hasCode="true"
+         android:largeHeap="true"
+-        android:memtagMode="off"
+         android:theme="@style/Theme.iDroMac">
+         <!-- Logs handed to the app the user shares them with (LogShare): not exported, read-only, per-share grants. -->
+         <provider
